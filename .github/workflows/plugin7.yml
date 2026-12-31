@@ -217,6 +217,17 @@ jobs:
           rapt.install_sdk.install_sdk(rapt.interface.Interface())
           '
 
+          mkdir -p "$SDK_DIR/rapt/project"
+          cat > "$SDK_DIR/rapt/project/local.properties" <<PROP
+          sdk.dir=$SDK_DIR/rapt/Sdk
+          key.alias=android
+          key.store.password=android
+          key.alias.password=android
+          key.store=${{ github.workspace }}/android.keystore
+          PROP
+          cp "$SDK_DIR/rapt/project/local.properties" "$SDK_DIR/rapt/project/bundle.properties"
+          cat "$SDK_DIR/rapt/project/local.properties"
+
       - name: Tambal bootstrap & tanam multi-translator
         env:
           SDK: ${{ steps.renpy.outputs.install_dir }}
