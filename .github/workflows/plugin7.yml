@@ -1,0 +1,529 @@
+name: Build RyuPy Plugin 7
+
+on:
+  workflow_dispatch:
+    inputs:
+      renpy:
+        description: "Versi Ren'Py 7"
+        default: "7.8.4"
+      java:
+        description: "Versi Java"
+        default: "17"
+
+permissions:
+  contents: write
+
+env:
+  ANDROID_NDK_HOME: ""
+  SDL_VIDEODRIVER: dummy
+  SDL_AUDIODRIVER: dummy
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java }}
+
+      - name: Buat proyek kosong
+        run: |
+          mkdir -p proyek/game
+          cp android-icon.png proyek/android-icon.png || true
+
+          cat > proyek/game/script.rpy <<'RPY'
+          init python:
+              def buka_launcher():
+                  try:
+                      from jnius import autoclass
+                      PythonActivity = autoclass("org.renpy.android.PythonSDLActivity")
+                      act = PythonActivity.mActivity
+                      intent = act.getPackageManager().getLaunchIntentForPackage("com.saya.ryulauncher")
+                      if intent is not None:
+                          act.startActivity(intent)
+                  except Exception:
+                      pass
+
+          screen ryupy_plugin_info(msg=""):
+              modal True
+              add Solid("#0B0E14")
+
+              frame:
+                  xfill True
+                  ysize 4
+                  background Solid("#A855F7")
+                  padding (0, 0)
+
+              vbox:
+                  xalign 0.5
+                  yalign 0.45
+                  spacing 16
+                  xmaximum 920
+
+                  frame:
+                      xalign 0.5
+                      xsize 120
+                      ysize 120
+                      background Solid("#1E293B")
+                      padding (6, 6)
+                      frame:
+                          xfill True
+                          yfill True
+                          background Solid("#0F172A")
+                          text "RP7":
+                              xalign 0.5
+                              yalign 0.5
+                              size 38
+                              bold True
+                              color "#C084FC"
+
+                  vbox:
+                      xalign 0.5
+                      spacing 6
+                      text "RyuPy Plugin 7":
+                          xalign 0.5
+                          size 36
+                          bold True
+                          color "#F8FAFC"
+                      text "Version: 0.1 ([config.numeric_version])  •  Ren'Py [renpy.version_only]":
+                          xalign 0.5
+                          size 20
+                          color "#94A3B8"
+
+                  null height 8
+
+                  frame:
+                      xalign 0.5
+                      xsize 760
+                      background Solid("#3B0764")
+                      padding (28, 22)
+                      vbox:
+                          spacing 8
+                          text "PLUGIN SUPPORT MODE (PYTHON 2)":
+                              xalign 0.5
+                              size 16
+                              bold True
+                              color "#D8B4FE"
+                          text "[msg]":
+                              xalign 0.5
+                              text_align 0.5
+                              size 22
+                              color "#F3E8FF"
+
+                  null height 10
+
+                  hbox:
+                      xalign 0.5
+                      spacing 20
+                      textbutton "Buka Launcher":
+                          action Function(buka_launcher)
+                          background Solid("#7C3AED")
+                          hover_background Solid("#6D28D9")
+                          padding (30, 14)
+                          text_size 22
+                          text_bold True
+                          text_color "#FFFFFF"
+                      textbutton "Tutup":
+                          action Quit(confirm=False)
+                          background Solid("#1E293B")
+                          hover_background Solid("#334155")
+                          padding (30, 14)
+                          text_size 22
+                          text_color "#CBD5E1"
+
+              text "Powered by RyuPy  •  Based on the Ren'Py project (https://www.renpy.org)":
+                  xalign 0.5
+                  yalign 0.94
+                  size 18
+                  color "#64748B"
+
+          label start:
+              python:
+                  import os
+                  status_msg = os.environ.get(
+                      "PLUGIN_STATUS",
+                      "Aplikasi ini adalah plugin Ren'Py 7 untuk RyuPy Launcher.\nBuka game langsung melalui RyuPy Launcher."
+                  )
+              $ renpy.show_screen("ryupy_plugin_info", msg=status_msg)
+              $ ui.interact()
+              return
+          RPY
+
+          jq -n --argjson v "$GITHUB_RUN_NUMBER" \
+            '{package:"com.saya.plugin.renpy7", name:"RyuPy plugin 7", icon_name:"RyuPy plugin 7",
+              version:"0.1", numeric_version:$v, orientation:"sensorLandscape",
+              permissions:["VIBRATE","INTERNET","MANAGE_EXTERNAL_STORAGE",
+                           "READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE"],
+              include_pil:false, include_sqlite:false, store:"none",
+              update_icons:true, update_always:true, update_keystores:false}' > proyek/android.json
+          cp proyek/android.json proyek/.android.json
+
+      - name: Buat kunci tanda tangan (sekali saja)
+        run: |
+          if [ ! -f android.keystore ]; then
+            keytool -genkey -keystore android.keystore -alias android -keyalg RSA \
+              -keysize 2048 -validity 20000 -storepass android -keypass android -dname "CN=saya"
+            git config user.name github-actions
+            git config user.email github-actions@github.com
+            git add -f android.keystore
+            git commit -m "Tambah keystore"
+            git push
+          fi
+
+      - uses: Ayowel/renpy-setup-action@v3
+        id: renpy
+        with:
+          action: install
+          version: ${{ inputs.renpy }}
+          dlc: rapt
+          android_sdk: true
+          android_properties: |
+            key.alias=android
+            key.store.password=android
+            key.alias.password=android
+            key.store=${{ github.workspace }}/android.keystore
+
+      - name: Tambal bootstrap & tanam multi-translator
+        env:
+          SDK: ${{ steps.renpy.outputs.install_dir }}
+        run: |
+          FOUND=""
+          if [ -n "$SDK" ] && [ -f "$SDK/renpy/bootstrap.py" ]; then
+            FOUND="$SDK/renpy/bootstrap.py"
+          else
+            FOUND=$(find / -path "*/renpy/bootstrap.py" -type f 2>/dev/null | head -n 1)
+          fi
+          [ -n "$FOUND" ] || { echo "bootstrap.py tidak ditemukan"; exit 1; }
+          export BOOTSTRAP_PATH="$FOUND"
+
+          cat > /tmp/zz_autotranslate.rpy <<'AT_EOF'
+          init -1000 python:
+              for _v in ("small", "phone", "mobile", "touch"):
+                  if _v in config.variants:
+                      config.variants.remove(_v)
+              for _v in ("pc", "large"):
+                  if _v not in config.variants:
+                      config.variants.insert(0, _v)
+
+          init 999 python:
+              import json, os, re, io
+              try:
+                  import http.client as httplib
+                  from urllib.parse import urlencode, urlparse
+              except ImportError:
+                  import httplib
+                  from urllib import urlencode
+                  from urlparse import urlparse
+
+              AT_ENABLED = os.environ.get("PLUGIN_AT_ENABLED", "1") == "1"
+              AT_TARGET = os.environ.get("PLUGIN_AT_LANG", "id")
+              AT_PROVIDER = os.environ.get("PLUGIN_AT_PROVIDER", "google").lower()
+              AT_API_KEY = os.environ.get("PLUGIN_AT_API_KEY", "").strip()
+              AT_MODEL = os.environ.get("PLUGIN_AT_MODEL", "gemini-2.5-flash").strip()
+              AT_API_URL = os.environ.get("PLUGIN_AT_API_URL", "https://api.openai.com/v1/chat/completions").strip()
+
+              AT_CODE = re.compile(r"(\{\{|\[\[|\{[^}]*\}|\[[^\]]*\]|\n)")
+              AT_CACHE_FILE = os.path.join(config.gamedir, "at_cache.json")
+
+              at_cache = {}
+              if os.path.isfile(AT_CACHE_FILE):
+                  try:
+                      with io.open(AT_CACHE_FILE, "r", encoding="utf-8") as _f:
+                          at_cache = json.load(_f)
+                  except Exception:
+                      at_cache = {}
+
+              at_previous = config.say_menu_text_filter
+              _at_conns = {}
+
+              def _at_save_cache():
+                  try:
+                      with io.open(AT_CACHE_FILE, "w", encoding="utf-8") as _f:
+                          data = json.dumps(at_cache, ensure_ascii=False)
+                          if not isinstance(data, type(u"")):
+                              data = data.decode("utf-8")
+                          _f.write(data)
+                  except Exception:
+                      pass
+
+              def _at_http(method, host, path, headers, body=None, timeout=6):
+                  conn = _at_conns.get(host)
+                  for _ in range(2):
+                      try:
+                          if conn is None:
+                              conn = httplib.HTTPSConnection(host, timeout=timeout)
+                              _at_conns[host] = conn
+                          conn.request(method, path, body=body, headers=headers)
+                          resp = conn.getresponse()
+                          raw = resp.read()
+                          if resp.status == 200:
+                              return raw.decode("utf-8")
+                      except Exception:
+                          try:
+                              if conn:
+                                  conn.close()
+                          except Exception:
+                              pass
+                          conn = None
+                          _at_conns.pop(host, None)
+                  return None
+
+              def _at_google(text):
+                  q = text.encode("utf-8") if isinstance(text, type(u"")) else text
+                  query = urlencode({"client": "gtx", "sl": "auto", "tl": AT_TARGET, "dt": "t", "q": q})
+                  raw = _at_http("GET", "translate.googleapis.com", "/translate_a/single?" + query,
+                                 {"User-Agent": "Mozilla/5.0", "Connection": "keep-alive"}, timeout=4)
+                  if raw:
+                      data = json.loads(raw)
+                      return u"".join(part[0] for part in data[0] if part[0])
+                  return text
+
+              def _at_mymemory(text):
+                  q = text.encode("utf-8") if isinstance(text, type(u"")) else text
+                  query = urlencode({"q": q, "langpair": "en|" + AT_TARGET})
+                  raw = _at_http("GET", "api.mymemory.translated.net", "/get?" + query,
+                                 {"User-Agent": "Mozilla/5.0"}, timeout=5)
+                  if raw:
+                      data = json.loads(raw)
+                      res = data.get("responseData", {}).get("translatedText")
+                      if res:
+                          return res
+                  return text
+
+              def _at_prompt(text):
+                  return (u"Translate the following visual novel dialogue into language code '" +
+                          AT_TARGET + u"'. Keep placeholder tokens like @@0@@, @@1@@ unchanged. " +
+                          u"Return ONLY the translated text without quotes or explanation:\n" + text)
+
+              def _at_gemini(text):
+                  if not AT_API_KEY:
+                      return _at_google(text)
+                  model = AT_MODEL or "gemini-2.5-flash"
+                  path = "/v1beta/models/" + model + ":generateContent?key=" + AT_API_KEY
+                  payload = {"contents": [{"parts": [{"text": _at_prompt(text)}]}]}
+                  body = json.dumps(payload).encode("utf-8")
+                  raw = _at_http("POST", "generativelanguage.googleapis.com", path,
+                                 {"Content-Type": "application/json"}, body=body, timeout=10)
+                  if raw:
+                      data = json.loads(raw)
+                      return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                  return _at_google(text)
+
+              def _at_openai(text):
+                  if not AT_API_KEY:
+                      return _at_google(text)
+                  parsed = urlparse(AT_API_URL or "https://api.openai.com/v1/chat/completions")
+                  host = parsed.netloc or "api.openai.com"
+                  path = parsed.path or "/v1/chat/completions"
+                  if parsed.query:
+                      path = path + "?" + parsed.query
+                  payload = {
+                      "model": AT_MODEL or "gpt-4o-mini",
+                      "messages": [{"role": "user", "content": _at_prompt(text)}],
+                      "temperature": 0.2
+                  }
+                  body = json.dumps(payload).encode("utf-8")
+                  headers = {
+                      "Content-Type": "application/json",
+                      "Authorization": "Bearer " + AT_API_KEY
+                  }
+                  raw = _at_http("POST", host, path, headers, body=body, timeout=12)
+                  if raw:
+                      data = json.loads(raw)
+                      return data["choices"][0]["message"]["content"].strip()
+                  return _at_google(text)
+
+              def _at_request(text):
+                  if AT_PROVIDER == "mymemory":
+                      return _at_mymemory(text)
+                  elif AT_PROVIDER == "gemini":
+                      return _at_gemini(text)
+                  elif AT_PROVIDER == "openai":
+                      return _at_openai(text)
+                  return _at_google(text)
+
+              def at_filter(text):
+                  if at_previous:
+                      text = at_previous(text)
+                  if not text or not text.strip():
+                      return text
+                  if text in at_cache:
+                      return at_cache[text]
+                  try:
+                      tags = []
+                      def _mask(m):
+                          tags.append(m.group(0))
+                          return u"@@%d@@" % (len(tags) - 1)
+                      masked = AT_CODE.sub(_mask, text)
+                      translated = _at_request(masked)
+                      if translated:
+                          translated = translated.replace("{", "{{").replace("[", "[[")
+                          for i, tag in enumerate(tags):
+                              translated = translated.replace(u"@@%d@@" % i, tag)
+                              translated = translated.replace(u"@@ %d @@" % i, tag)
+                          at_cache[text] = translated
+                          _at_save_cache()
+                          return translated
+                  except Exception:
+                      pass
+                  return text
+
+              if AT_ENABLED:
+                  config.say_menu_text_filter = at_filter
+          AT_EOF
+
+          python3 - <<'PY'
+          import os, re, base64
+
+          with open("/tmp/zz_autotranslate.rpy", "rb") as f:
+              script = base64.b64encode(f.read()).decode("ascii")
+
+          found_path = os.environ["BOOTSTRAP_PATH"]
+          content = open(found_path, encoding="utf-8").read()
+
+          patch = '''
+          # PLUGIN-PATCH
+          import os as _os, sys as _sys, json as _json, time as _time, io as _io
+          if "ANDROID_ARGUMENT" in _os.environ or "ANDROID_PRIVATE" in _os.environ:
+              _root = "/storage/emulated/0/Download/RenpyGames"
+              _logf = _os.path.join(_root, "plugin7_log.txt")
+              def _plog(_m):
+                  try:
+                      with open(_logf, "a") as _lf:
+                          _lf.write(str(_m) + "\\n")
+                  except Exception:
+                      pass
+
+              def _ensure_storage_permission():
+                  try:
+                      from jnius import autoclass
+                      BuildVersion = autoclass("android.os.Build$VERSION")
+                      if BuildVersion.SDK_INT >= 30:
+                          Environment = autoclass("android.os.Environment")
+                          if not Environment.isExternalStorageManager():
+                              Intent = autoclass("android.content.Intent")
+                              Settings = autoclass("android.provider.Settings")
+                              Uri = autoclass("android.net.Uri")
+                              PythonActivity = autoclass("org.renpy.android.PythonSDLActivity")
+                              act = PythonActivity.mActivity
+                              pkg = act.getPackageName()
+                              try:
+                                  intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                                  intent.setData(Uri.parse("package:" + pkg))
+                                  act.startActivity(intent)
+                              except Exception:
+                                  act.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                              return False
+                  except Exception as _pe:
+                      _plog("PERM ERR: " + str(_pe))
+                  return True
+
+              try:
+                  if not _ensure_storage_permission():
+                      _os.environ["PLUGIN_STATUS"] = "Aktifkan izin 'Akses semua file', lalu buka ulang lewat RyuPy Launcher."
+                  else:
+                      _token_path = _os.path.join(_root, "plugin_token.txt")
+                      _valid_launch = False
+                      if _os.path.isfile(_token_path):
+                          try:
+                              _ts = float(open(_token_path, "r").read().strip())
+                              _os.remove(_token_path)
+                              if abs(_time.time() - _ts) <= 15:
+                                  _valid_launch = True
+                          except Exception:
+                              _valid_launch = False
+
+                      if not _valid_launch:
+                          _os.environ["PLUGIN_STATUS"] = "Akses ditolak. Buka game melalui RyuPy Launcher."
+                      else:
+                          _cfg_path = _os.path.join(_root, "plugin_config.json")
+                          _cfg = {
+                              "translate": True,
+                              "lang": "id",
+                              "provider": "google",
+                              "api_key": "",
+                              "api_model": "gemini-2.5-flash",
+                              "api_url": "https://api.openai.com/v1/chat/completions"
+                          }
+                          if _os.path.isfile(_cfg_path):
+                              try:
+                                  with _io.open(_cfg_path, "r", encoding="utf-8") as _cf:
+                                      _cfg.update(_json.load(_cf))
+                              except Exception:
+                                  pass
+                          _os.environ["PLUGIN_AT_ENABLED"] = "1" if _cfg.get("translate", True) else "0"
+                          _os.environ["PLUGIN_AT_LANG"] = str(_cfg.get("lang", "id"))
+                          _os.environ["PLUGIN_AT_PROVIDER"] = str(_cfg.get("provider", "google"))
+                          _os.environ["PLUGIN_AT_API_KEY"] = str(_cfg.get("api_key", ""))
+                          _os.environ["PLUGIN_AT_MODEL"] = str(_cfg.get("api_model", "gemini-2.5-flash"))
+                          _os.environ["PLUGIN_AT_API_URL"] = str(_cfg.get("api_url", "https://api.openai.com/v1/chat/completions"))
+
+                          _names = sorted(_os.listdir(_root))
+                          _pick = _os.path.join(_root, "pilih.txt")
+                          if _os.path.isfile(_pick):
+                              with open(_pick, "r") as _f:
+                                  _picked = _f.read().strip()
+                                  if _picked:
+                                      _names.insert(0, _picked)
+
+                          _found = False
+                          for _n in _names:
+                              _game_base = _os.path.join(_root, _n)
+                              _gdir = _os.path.join(_game_base, "game")
+                              if _n and _os.path.isdir(_gdir):
+                                  _sys.argv = [_sys.argv[0], _game_base]
+                                  _plog("LAUNCH7: " + _game_base + " provider=" + str(_cfg.get("provider")))
+                                  try:
+                                      import base64 as _b64
+                                      _data = _b64.b64decode("__SCRIPT__")
+                                      _dest = _os.path.join(_gdir, "zz_autotranslate.rpy")
+                                      _old = open(_dest, "rb").read() if _os.path.isfile(_dest) else None
+                                      if _old != _data:
+                                          with open(_dest, "wb") as _f:
+                                              _f.write(_data)
+                                  except Exception as _te:
+                                      _plog("TRANSLATE ERR: " + str(_te))
+                                  _found = True
+                                  break
+                          if not _found:
+                              _os.environ["PLUGIN_STATUS"] = "Game tidak ditemukan di " + _root
+              except Exception as _e:
+                  _os.environ["PLUGIN_STATUS"] = "Error: " + str(_e)
+                  _plog("PATCH ERR: " + str(_e))
+          '''.strip("\n").replace("__SCRIPT__", script)
+
+          m = re.search(r"^(def\s+bootstrap\([^)]*\)[^\n]*:)", content, re.MULTILINE)
+          assert m, f"Fungsi bootstrap tidak ditemukan di {found_path}"
+          if "# PLUGIN-PATCH" not in content:
+              indented = "\n".join("    " + line for line in patch.split("\n"))
+              content = content[:m.end()] + "\n" + indented + content[m.end():]
+              open(found_path, "w", encoding="utf-8").write(content)
+          PY
+
+      - uses: Ayowel/renpy-setup-action@v3
+        with:
+          action: android_build
+          game: proyek
+          build_type: apk
+          out_dir: ${{ github.workspace }}/hasil
+
+      - name: Tanda tangani dan periksa APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          for apk in hasil/*.apk; do
+            "$BT/zipalign" -f -p 4 "$apk" rapi.apk
+            "$BT/apksigner" sign --ks android.keystore --ks-key-alias android \
+              --ks-pass pass:android --key-pass pass:android --out "hasil/RyuRenpy7.apk" rapi.apk
+            "$BT/apksigner" verify --verbose "hasil/RyuRenpy7.apk"
+            sha256sum "hasil/RyuRenpy7.apk"
+            rm -f rapi.apk "hasil/RyuRenpy7.apk.idsig" "$apk"
+          done
+
+      - name: Unggah APK ke Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "RyuRenpy7-v$GITHUB_RUN_NUMBER" "hasil/RyuRenpy7.apk" --title "RyuRenpy 7" --notes "RyuPy plugin 7 (icon + multi-translator & AI)"
