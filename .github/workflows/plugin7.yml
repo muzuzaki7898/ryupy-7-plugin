@@ -32,6 +32,8 @@ jobs:
       - name: Buat proyek kosong
         run: |
           mkdir -p proyek/game
+          cp android-icon.png proyek/android-icon.png || true
+
           cat > proyek/game/script.rpy <<'RPY'
           init python:
               def buka_launcher():
@@ -48,16 +50,19 @@ jobs:
           screen ryupy_plugin_info(msg=""):
               modal True
               add Solid("#0B0E14")
+
               frame:
                   xfill True
                   ysize 4
                   background Solid("#A855F7")
                   padding (0, 0)
+
               vbox:
                   xalign 0.5
                   yalign 0.45
                   spacing 16
                   xmaximum 920
+
                   frame:
                       xalign 0.5
                       xsize 120
@@ -74,6 +79,7 @@ jobs:
                               size 38
                               bold True
                               color "#C084FC"
+
                   vbox:
                       xalign 0.5
                       spacing 6
@@ -86,7 +92,9 @@ jobs:
                           xalign 0.5
                           size 20
                           color "#94A3B8"
+
                   null height 8
+
                   frame:
                       xalign 0.5
                       xsize 760
@@ -104,7 +112,9 @@ jobs:
                               text_align 0.5
                               size 22
                               color "#F3E8FF"
+
                   null height 10
+
                   hbox:
                       xalign 0.5
                       spacing 20
@@ -123,6 +133,7 @@ jobs:
                           padding (30, 14)
                           text_size 22
                           text_color "#CBD5E1"
+
               text "Powered by RyuPy  •  Based on the Ren'Py project (https://www.renpy.org)":
                   xalign 0.5
                   yalign 0.94
@@ -429,7 +440,14 @@ jobs:
                           _os.environ["PLUGIN_STATUS"] = "Akses ditolak. Buka game melalui RyuPy Launcher."
                       else:
                           _cfg_path = _os.path.join(_root, "plugin_config.json")
-                          _cfg = {"translate": True, "lang": "id", "provider": "google", "api_key": "", "api_model": "gemini-2.5-flash", "api_url": "https://api.openai.com/v1/chat/completions"}
+                          _cfg = {
+                              "translate": True,
+                              "lang": "id",
+                              "provider": "google",
+                              "api_key": "",
+                              "api_model": "gemini-2.5-flash",
+                              "api_url": "https://api.openai.com/v1/chat/completions"
+                          }
                           if _os.path.isfile(_cfg_path):
                               try:
                                   with _io.open(_cfg_path, "r", encoding="utf-8") as _cf:
@@ -441,8 +459,4 @@ jobs:
                           _os.environ["PLUGIN_AT_PROVIDER"] = str(_cfg.get("provider", "google"))
                           _os.environ["PLUGIN_AT_API_KEY"] = str(_cfg.get("api_key", ""))
                           _os.environ["PLUGIN_AT_MODEL"] = str(_cfg.get("api_model", "gemini-2.5-flash"))
-                          _os.environ["PLUGIN_AT_API_URL"] = str(_cfg.get("api_url", "https://api.openai.com/v1/chat/completions"))
-
-                          _names = sorted(_os.listdir(_root))
-                          _pick = _os.path.join(_root, "pilih.txt")
-                          if _
+             
