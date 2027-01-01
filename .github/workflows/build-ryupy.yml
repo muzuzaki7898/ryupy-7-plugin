@@ -1,0 +1,1548 @@
+name: Build RyuPy Plugin (7 & 8)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Pilih plugin yang mau di-build"
+        type: choice
+        default: "both"
+        options:
+          - both
+          - renpy8
+          - renpy7
+      renpy8_version:
+        description: "Versi Ren'Py 8"
+        default: "latest"
+      renpy7_version:
+        description: "Versi Ren'Py 7"
+        default: "7.8.4"
+      java:
+        description: "Versi Java"
+        default: "21"
+
+permissions:
+  contents: write
+
+env:
+  ANDROID_NDK_HOME: ""
+  SDL_VIDEODRIVER: dummy
+  SDL_AUDIODRIVER: dummy
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ver: ${{ inputs.target == 'both' && fromJSON('["8","7"]') || inputs.target == 'renpy8' && fromJSON('["8"]') || fromJSON('["7"]') }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java }}
+
+      - name: Set konfigurasi target
+        id: cfg
+        run: |
+          if [ "${{ matrix.ver }}" = "8" ]; then
+            echo "renpy_ver=${{ inputs.renpy8_version }}" >> $GITHUB_OUTPUT
+            echo "pkg=com.saya.plugin.renpy8" >> $GITHUB_OUTPUT
+            echo "app_name=RyuPy plugin 8" >> $GITHUB_OUTPUT
+            echo "badge=RP8" >> $GITHUB_OUTPUT
+            echo "accent=#3B82F6" >> $GITHUB_OUTPUT
+            echo "badge_color=#38BDF8" >> $GITHUB_OUTPUT
+            echo "card_bg=#172554" >> $GITHUB_OUTPUT
+            echo "mode_lbl=PLUGIN SUPPORT MODE (PYTHON 3)" >> $GITHUB_OUTPUT
+            echo "btn_bg=#2563EB" >> $GITHUB_OUTPUT
+            echo "btn_hover=#1D4ED8" >> $GITHUB_OUTPUT
+            echo "msg_color=#E0F2FE" >> $GITHUB_OUTPUT
+            echo "out_apk=RyuRenpy.apk" >> $GITHUB_OUTPUT
+            echo "rel_tag=RyuRenpy-v$GITHUB_RUN_NUMBER" >> $GITHUB_OUTPUT
+            echo "rel_title=RyuRenpy" >> $GITHUB_OUTPUT
+            echo "log_name=plugin_log.txt" >> $GITHUB_OUTPUT
+            echo "sdk_flag=true" >> $GITHUB_OUTPUT
+          else
+            echo "renpy_ver=${{ inputs.renpy7_version }}" >> $GITHUB_OUTPUT
+            echo "pkg=com.saya.plugin.renpy7" >> $GITHUB_OUTPUT
+            echo "app_name=RyuPy plugin 7" >> $GITHUB_OUTPUT
+            echo "badge=RP7" >> $GITHUB_OUTPUT
+            echo "accent=#A855F7" >> $GITHUB_OUTPUT
+            echo "badge_color=#C084FC" >> $GITHUB_OUTPUT
+            echo "card_bg=#3B0764" >> $GITHUB_OUTPUT
+            echo "mode_lbl=PLUGIN SUPPORT MODE (PYTHON 2)" >> $GITHUB_OUTPUT
+            echo "btn_bg=#7C3AED" >> $GITHUB_OUTPUT
+            echo "btn_hover=#6D28D9" >> $GITHUB_OUTPUT
+            echo "msg_color=#F3E8FF" >> $GITHUB_OUTPUT
+            echo "out_apk=RyuRenpy7.apk" >> $GITHUB_OUTPUT
+            echo "rel_tag=RyuRenpy7-v$GITHUB_RUN_NUMBER" >> $GITHUB_OUTPUT
+            echo "rel_title=RyuRenpy 7" >> $GITHUB_OUTPUT
+            echo "log_name=plugin7_log.txt" >> $GITHUB_OUTPUT
+            echo "sdk_flag=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Buat proyek kosong
+        run: |
+          rm -rf proyek hasil
+          mkdir -p proyek/game
+          if [ -f android-icon.png ]; then
+            cp android-icon.png proyek/android-icon.png
+            cp android-icon.png proyek/android-icon_foreground.png
+            cp android-icon.png proyek/android-icon_background.png
+          fi
+
+          python3 - <<'EOF'
+          import struct, zlib
+          def make_png(path, w, h, rgb):
+              raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+              def chunk(t, d):
+                  return struct.pack("!I", len(d)) + t + d + struct.pack("!I", zlib.crc32(t + d) & 0xffffffff)
+              ihdr = struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+              open(path, "wb").write(png)
+          make_png("proyek/android-presplash.png", 1280, 720, (11, 14, 20))
+          make_png("proyek/android-presplash.jpg", 1280, 720, (11, 14, 20))
+          EOF
+
+          cat > proyek/game/script.rpy <<'RPY'
+          init python:
+              def buka_launcher():
+                  try:
+                      from jnius import autoclass
+                      PythonActivity = autoclass("org.renpy.android.PythonSDLActivity")
+                      act = PythonActivity.mActivity
+                      intent = act.getPackageManager().getLaunchIntentForPackage("com.saya.ryulauncher")
+                      if intent is not None:
+                          act.startActivity(intent)
+                  except Exception:
+                      pass
+
+          screen ryupy_plugin_info(msg=""):
+              modal True
+              add Solid("#0B0E14")
+
+              frame:
+                  xfill True
+                  ysize 4
+                  background Solid("${{ steps.cfg.outputs.accent }}")
+                  padding (0, 0)
+
+              vbox:
+                  xalign 0.5
+                  yalign 0.45
+                  spacing 16
+                  xmaximum 920
+
+                  frame:
+                      xalign 0.5
+                      xsize 120
+                      ysize 120
+                      background Solid("#1E293B")
+                      padding (6, 6)
+                      frame:
+                          xfill True
+                          yfill True
+                          background Solid("#0F172A")
+                          text "${{ steps.cfg.outputs.badge }}":
+                              xalign 0.5
+                              yalign 0.5
+                              size 38
+                              bold True
+                              color "${{ steps.cfg.outputs.badge_color }}"
+
+                  vbox:
+                      xalign 0.5
+                      spacing 6
+                      text "${{ steps.cfg.outputs.app_name }}":
+                          xalign 0.5
+                          size 36
+                          bold True
+                          color "#F8FAFC"
+                      text "Version: 0.5  •  Ren'Py [renpy.version_only]":
+                          xalign 0.5
+                          size 20
+                          color "#94A3B8"
+
+                  null height 8
+
+                  frame:
+                      xalign 0.5
+                      xsize 760
+                      background Solid("${{ steps.cfg.outputs.card_bg }}")
+                      padding (28, 22)
+                      vbox:
+                          spacing 8
+                          text "${{ steps.cfg.outputs.mode_lbl }}":
+                              xalign 0.5
+                              size 16
+                              bold True
+                              color "${{ steps.cfg.outputs.badge_color }}"
+                          text "[msg]":
+                              xalign 0.5
+                              text_align 0.5
+                              size 22
+                              color "${{ steps.cfg.outputs.msg_color }}"
+
+                  null height 10
+
+                  hbox:
+                      xalign 0.5
+                      spacing 20
+                      textbutton "Buka Launcher":
+                          action Function(buka_launcher)
+                          background Solid("${{ steps.cfg.outputs.btn_bg }}")
+                          hover_background Solid("${{ steps.cfg.outputs.btn_hover }}")
+                          padding (30, 14)
+                          text_size 22
+                          text_bold True
+                          text_color "#FFFFFF"
+                      textbutton "Tutup":
+                          action Quit(confirm=False)
+                          background Solid("#1E293B")
+                          hover_background Solid("#334155")
+                          padding (30, 14)
+                          text_size 22
+                          text_color "#CBD5E1"
+
+              text "Powered by RyuPy  •  Native Overlay Controller":
+                  xalign 0.5
+                  yalign 0.94
+                  size 18
+                  color "#64748B"
+
+          label start:
+              python:
+                  import os
+                  status_msg = os.environ.get(
+                      "PLUGIN_STATUS",
+                      "Aplikasi ini adalah plugin Ren'Py ${{ matrix.ver }} untuk RyuPy Launcher.\nBuka game langsung melalui RyuPy Launcher."
+                  )
+              $ renpy.show_screen("ryupy_plugin_info", msg=status_msg)
+              $ ui.interact()
+              return
+          RPY
+
+          jq -n --argjson v "$GITHUB_RUN_NUMBER" \
+            --arg pkg "${{ steps.cfg.outputs.pkg }}" \
+            --arg name "${{ steps.cfg.outputs.app_name }}" \
+            '{package:$pkg, name:$name, icon_name:$name,
+              version:"0.5", numeric_version:$v, orientation:"sensorLandscape",
+              permissions:["VIBRATE","INTERNET","MANAGE_EXTERNAL_STORAGE",
+                           "READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE"],
+              include_pil:false, include_sqlite:false, store:"none",
+              update_icons:true, update_always:true, update_keystores:false}' > proyek/android.json
+          cp proyek/android.json proyek/.android.json
+
+      - name: Buat kunci tanda tangan (sekali saja)
+        run: |
+          if [ ! -f android.keystore ]; then
+            keytool -genkey -keystore android.keystore -alias android -keyalg RSA \
+              -keysize 2048 -validity 20000 -storepass android -keypass android -dname "CN=saya"
+            git config user.name github-actions
+            git config user.email github-actions@github.com
+            git add -f android.keystore
+            git commit -m "Tambah keystore"
+            git push
+          fi
+
+      - uses: Ayowel/renpy-setup-action@v3
+        id: renpy
+        with:
+          action: install
+          version: ${{ steps.cfg.outputs.renpy_ver }}
+          dlc: rapt
+          android_sdk: ${{ matrix.ver == '8' && true || false }}
+          android_properties: |
+            key.alias=android
+            key.store.password=android
+            key.alias.password=android
+            key.store=${{ github.workspace }}/android.keystore
+
+      - name: Install Android SDK (khusus Ren'Py 7 Python 2)
+        if: matrix.ver == '7'
+        env:
+          SDK: ${{ steps.renpy.outputs.install_dir }}
+        run: |
+          SDK_DIR="${SDK:-/home/runner/.renpy_exec}"
+          sed -i 's/choice = input(prompt)/choice = raw_input(prompt)/g' "$SDK_DIR/rapt/buildlib/rapt/interface.py"
+          cd "$SDK_DIR"
+          yes y | "$SDK_DIR/lib/py2-linux-x86_64/python" -c '
+          import os, sys
+          sys.path.insert(0, os.path.join(os.getcwd(), "rapt", "buildlib"))
+          import rapt.interface, rapt.install_sdk
+          rapt.install_sdk.install_sdk(rapt.interface.Interface())
+          '
+          mkdir -p "$SDK_DIR/rapt/project"
+          cat > "$SDK_DIR/rapt/project/local.properties" <<PROP
+          sdk.dir=$SDK_DIR/rapt/Sdk
+          key.alias=android
+          key.store.password=android
+          key.alias.password=android
+          key.store=${{ github.workspace }}/android.keystore
+          PROP
+          cp "$SDK_DIR/rapt/project/local.properties" "$SDK_DIR/rapt/project/bundle.properties"
+
+      - name: Tanam Native Overlay Controller (gaya JoiPlay) ke APK
+        env:
+          SDK: ${{ steps.renpy.outputs.install_dir }}
+        run: |
+          SDK_DIR="${SDK:-/home/runner/.renpy_exec}"
+          ACT_FILES=$(find "$SDK_DIR/rapt" -name "PythonSDLActivity.java" -type f 2>/dev/null)
+          [ -n "$ACT_FILES" ] || { echo "PythonSDLActivity.java tidak ditemukan di $SDK_DIR/rapt"; exit 1; }
+
+          for ACT in $ACT_FILES; do
+            DEST_DIR=$(dirname "$ACT")
+            echo "Patching: $ACT"
+
+            cat > "$DEST_DIR/RyuOverlay.java" <<'JAVA_EOF'
+          package org.renpy.android;
+
+          import android.app.Activity;
+          import android.app.Dialog;
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.content.res.ColorStateList;
+          import android.graphics.Color;
+          import android.graphics.PorterDuff;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.ColorDrawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.SystemClock;
+          import android.view.Gravity;
+          import android.view.KeyEvent;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.Window;
+          import android.view.inputmethod.InputMethodManager;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.SeekBar;
+          import android.widget.TextView;
+
+          public class RyuOverlay {
+
+              private static final String PREF_NAME = "ryu_overlay_prefs";
+              private static final String KEY_DPAD = "show_dpad";
+              private static final String KEY_ACTIONS = "show_actions";
+              private static final String KEY_DEBUG = "show_debug";
+              private static final String KEY_ALPHA = "alpha_pct";
+              private static final String KEY_SCALE = "scale_pct";
+              private static final String KEY_DPAD_X = "dpad_x";
+              private static final String KEY_DPAD_Y = "dpad_y";
+              private static final String KEY_ACT_X = "act_x";
+              private static final String KEY_ACT_Y = "act_y";
+
+              // Palette
+              private static final String C_BG_DARK   = "#0B1120F2";
+              private static final String C_CARD      = "#111A2EEE";
+              private static final String C_CHIP      = "#1E293BE6";
+              private static final String C_BORDER    = "#334155";
+              private static final String C_ACCENT    = "#38BDF8";
+              private static final String C_ACCENT_BG = "#0284C7";
+              private static final String C_PURPLE    = "#A78BFA";
+              private static final String C_GREEN     = "#4ADE80";
+              private static final String C_GREEN_BG  = "#14532D";
+              private static final String C_RED       = "#F87171";
+              private static final String C_RED_BG    = "#450A0A";
+              private static final String C_AMBER     = "#FBBF24";
+              private static final String C_TEXT      = "#F8FAFC";
+              private static final String C_MUTED     = "#94A3B8";
+
+              private static final String[] KEY_LABELS = {
+                  "A","B","C","D","E","F","G","H","I","J","K","L","M",
+                  "N","O","P","Q","R","S","T","U","V","W","X","Y","Z",
+                  "0","1","2","3","4","5","6","7","8","9",
+                  "SPACE","ENTER","ESC","SHIFT","CTRL","TAB","BACK",
+                  "UP","DOWN","LEFT","RIGHT"
+              };
+              private static final int[] KEY_CODES = {
+                  KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_B, KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_D,
+                  KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_G, KeyEvent.KEYCODE_H,
+                  KeyEvent.KEYCODE_I, KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_L,
+                  KeyEvent.KEYCODE_M, KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_O, KeyEvent.KEYCODE_P,
+                  KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_T,
+                  KeyEvent.KEYCODE_U, KeyEvent.KEYCODE_V, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_X,
+                  KeyEvent.KEYCODE_Y, KeyEvent.KEYCODE_Z,
+                  KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3,
+                  KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_7,
+                  KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_9,
+                  KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_ESCAPE,
+                  KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_TAB,
+                  KeyEvent.KEYCODE_DEL,
+                  KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                  KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT
+              };
+
+              private static final String[] SLOT_IDS = {
+                  "d_up", "d_down", "d_left", "d_right", "d_ok",
+                  "a_skip", "a_hide", "a_back", "a_ok"
+              };
+              private static final String[] SLOT_NAMES = {
+                  "D-Pad Atas", "D-Pad Bawah", "D-Pad Kiri", "D-Pad Kanan", "D-Pad Tengah",
+                  "Aksi: Skip", "Aksi: Hide", "Aksi: Back", "Aksi: OK"
+              };
+              private static final String[] SLOT_DEF_LABEL = {
+                  "U", "D", "L", "R", "OK",
+                  "Skip", "Hide", "Back", "OK"
+              };
+              private static final int[] SLOT_DEF_CODE = {
+                  KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                  KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_ENTER,
+                  KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_H, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_ENTER
+              };
+
+              private final Activity activity;
+              private final SharedPreferences prefs;
+              private FrameLayout root;
+              private View dpadPanel;
+              private View actionPanel;
+              private LinearLayout debugBar;
+              private LinearLayout menuContainer;
+              private TextView btnRyu, btnToggleDpad, btnToggleAct, btnToggleDebug;
+              private SeekBar sbAlpha, sbScale, sbDpadX, sbDpadY, sbActX, sbActY;
+              private TextView valAlpha, valScale, valDpadX, valDpadY, valActX, valActY;
+
+              public static void attach(final Activity act) {
+                  new Handler(Looper.getMainLooper()).post(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              if (act.isFinishing()) return;
+                              new RyuOverlay(act).init();
+                          } catch (Throwable ignored) {}
+                      }
+                  });
+              }
+
+              private RyuOverlay(Activity activity) {
+                  this.activity = activity;
+                  this.prefs = activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+              }
+
+              private void init() {
+                  if (activity.getWindow().getDecorView().findViewWithTag("ryu_overlay_root") != null) return;
+
+                  root = new FrameLayout(activity);
+                  root.setTag("ryu_overlay_root");
+
+                  // 1. Top-left: RYU + KB
+                  LinearLayout topBar = new LinearLayout(activity);
+                  topBar.setOrientation(LinearLayout.HORIZONTAL);
+                  topBar.setGravity(Gravity.CENTER_VERTICAL);
+                  FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                          Gravity.TOP | Gravity.START);
+                  topLp.setMargins(dp(10), dp(10), 0, 0);
+
+                  btnRyu = makePill("RYU", C_BG_DARK, C_ACCENT, C_ACCENT, 11);
+                  btnRyu.setPadding(dp(12), dp(6), dp(12), dp(6));
+                  btnRyu.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { toggleMenu(); }
+                  });
+                  topBar.addView(btnRyu);
+
+                  TextView btnKb = makePill("KB", C_BG_DARK, C_PURPLE, "#4C1D95", 11);
+                  btnKb.setPadding(dp(12), dp(6), dp(12), dp(6));
+                  LinearLayout.LayoutParams kbLp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  kbLp.setMargins(dp(6), 0, 0, 0);
+                  btnKb.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { toggleKeyboard(); }
+                  });
+                  topBar.addView(btnKb, kbLp);
+                  root.addView(topBar, topLp);
+
+                  // 2. Top-right: Debug Mode Bar
+                  debugBar = buildDebugBar();
+                  FrameLayout.LayoutParams dbgLp = new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                          Gravity.TOP | Gravity.END);
+                  dbgLp.setMargins(0, dp(10), dp(10), 0);
+                  root.addView(debugBar, dbgLp);
+
+                  // 3. Settings Menu Container (rounded solid card + scrollable body)
+                  menuContainer = buildMenuContainer();
+                  menuContainer.setVisibility(View.GONE);
+                  FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(
+                          dp(286), dp(290), Gravity.TOP | Gravity.START);
+                  menuLp.setMargins(dp(10), dp(48), 0, 0);
+                  root.addView(menuContainer, menuLp);
+
+                  // 4. D-Pad Panel
+                  dpadPanel = buildDpad();
+                  root.addView(dpadPanel, new FrameLayout.LayoutParams(
+                          dp(156), dp(156), Gravity.BOTTOM | Gravity.START));
+
+                  // 5. Action Pad
+                  actionPanel = buildActionPad();
+                  root.addView(actionPanel, new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                          Gravity.BOTTOM | Gravity.END));
+
+                  activity.addContentView(root, new ViewGroup.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                  root.post(new Runnable() {
+                      @Override public void run() { applyPrefs(); }
+                  });
+              }
+
+              private LinearLayout buildDebugBar() {
+                  LinearLayout bar = new LinearLayout(activity);
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.setGravity(Gravity.CENTER_VERTICAL);
+                  bar.setPadding(dp(5), dp(4), dp(5), dp(4));
+                  bar.setBackground(roundBg(C_BG_DARK, C_BORDER, 12, 1));
+
+                  bar.addView(makeShiftComboButton("Console", KeyEvent.KEYCODE_O, dp(58), dp(28), 10));
+                  bar.addView(makeGap(dp(4)));
+                  bar.addView(makeShiftComboButton("Dev", KeyEvent.KEYCODE_D, dp(40), dp(28), 10));
+                  bar.addView(makeGap(dp(4)));
+                  bar.addView(makeShiftComboButton("Reload", KeyEvent.KEYCODE_R, dp(52), dp(28), 10));
+                  bar.addView(makeGap(dp(4)));
+                  bar.addView(makeFixedKeyButton("QS", KeyEvent.KEYCODE_S, dp(34), dp(28), 10));
+                  bar.addView(makeGap(dp(4)));
+                  bar.addView(makeFixedKeyButton("QL", KeyEvent.KEYCODE_L, dp(34), dp(28), 10));
+                  return bar;
+              }
+
+              private LinearLayout buildMenuContainer() {
+                  LinearLayout card = new LinearLayout(activity);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setBackground(roundBg(C_BG_DARK, "#38BDF866", 14, 1));
+                  card.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+                  // Header tetap di atas (tidak ikut ke-scroll)
+                  LinearLayout header = new LinearLayout(activity);
+                  header.setOrientation(LinearLayout.HORIZONTAL);
+                  header.setGravity(Gravity.CENTER_VERTICAL);
+                  header.setPadding(0, 0, 0, dp(8));
+
+                  TextView title = new TextView(activity);
+                  title.setText("RYUPY CONTROLLER");
+                  title.setTextColor(Color.parseColor(C_ACCENT));
+                  title.setTextSize(12);
+                  title.setTypeface(null, Typeface.BOLD);
+                  header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  TextView btnClose = makePill("Tutup", C_CHIP, C_MUTED, C_BORDER, 10);
+                  btnClose.setPadding(dp(10), dp(4), dp(10), dp(4));
+                  btnClose.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { toggleMenu(); }
+                  });
+                  header.addView(btnClose);
+                  card.addView(header);
+
+                  // Garis pemisah tipis
+                  View div = new View(activity);
+                  div.setBackgroundColor(Color.parseColor("#1E293B"));
+                  card.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+                  ScrollView scroll = new ScrollView(activity);
+                  scroll.setVerticalScrollBarEnabled(false);
+
+                  LinearLayout box = new LinearLayout(activity);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(0, dp(8), 0, dp(4));
+
+                  // Row toggle D-Pad, Aksi, Debug
+                  LinearLayout rowToggle = new LinearLayout(activity);
+                  rowToggle.setOrientation(LinearLayout.HORIZONTAL);
+                  LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  rlp.setMargins(0, 0, 0, dp(8));
+
+                  btnToggleDpad = makePill("D-Pad", C_CHIP, C_RED, C_BORDER, 10);
+                  btnToggleDpad.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          prefs.edit().putBoolean(KEY_DPAD, !prefs.getBoolean(KEY_DPAD, true)).apply();
+                          applyPrefs();
+                      }
+                  });
+                  rowToggle.addView(btnToggleDpad, weightedParam(0, 3));
+
+                  btnToggleAct = makePill("Aksi", C_CHIP, C_RED, C_BORDER, 10);
+                  btnToggleAct.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          prefs.edit().putBoolean(KEY_ACTIONS, !prefs.getBoolean(KEY_ACTIONS, true)).apply();
+                          applyPrefs();
+                      }
+                  });
+                  rowToggle.addView(btnToggleAct, weightedParam(3, 3));
+
+                  btnToggleDebug = makePill("Debug", C_CHIP, C_RED, C_BORDER, 10);
+                  btnToggleDebug.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          prefs.edit().putBoolean(KEY_DEBUG, !prefs.getBoolean(KEY_DEBUG, false)).apply();
+                          applyPrefs();
+                      }
+                  });
+                  rowToggle.addView(btnToggleDebug, weightedParam(3, 0));
+                  box.addView(rowToggle, rlp);
+
+                  // Sliders dengan label nilai live
+                  valAlpha = makeValueText();
+                  sbAlpha = addSliderRow(box, "Opasitas", valAlpha, 75, Math.max(0, prefs.getInt(KEY_ALPHA, 80) - 25), KEY_ALPHA, 25, "%");
+
+                  valScale = makeValueText();
+                  sbScale = addSliderRow(box, "Ukuran Pad", valScale, 80, Math.max(0, prefs.getInt(KEY_SCALE, 100) - 60), KEY_SCALE, 60, "%");
+
+                  valDpadX = makeValueText();
+                  sbDpadX = addSliderRow(box, "D-Pad X", valDpadX, 300, prefs.getInt(KEY_DPAD_X, 12), KEY_DPAD_X, 0, "dp");
+
+                  valDpadY = makeValueText();
+                  sbDpadY = addSliderRow(box, "D-Pad Y", valDpadY, 200, prefs.getInt(KEY_DPAD_Y, 14), KEY_DPAD_Y, 0, "dp");
+
+                  valActX = makeValueText();
+                  sbActX = addSliderRow(box, "Aksi X", valActX, 300, prefs.getInt(KEY_ACT_X, 12), KEY_ACT_X, 0, "dp");
+
+                  valActY = makeValueText();
+                  sbActY = addSliderRow(box, "Aksi Y", valActY, 200, prefs.getInt(KEY_ACT_Y, 14), KEY_ACT_Y, 0, "dp");
+
+                  // Tombol aksi menu (full-width, tidak kepotong)
+                  TextView btnKeymap = makePill("Custom Tombol (Keymap)", C_ACCENT_BG, C_TEXT, C_ACCENT, 11);
+                  btnKeymap.setPadding(dp(12), dp(9), dp(12), dp(9));
+                  btnKeymap.setSingleLine(true);
+                  LinearLayout.LayoutParams kmlp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  kmlp.setMargins(0, dp(10), 0, 0);
+                  btnKeymap.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { showKeymapMenu(); }
+                  });
+                  box.addView(btnKeymap, kmlp);
+
+                  TextView btnReset = makePill("Reset Default", C_CHIP, C_AMBER, "#78350F", 11);
+                  btnReset.setPadding(dp(12), dp(9), dp(12), dp(9));
+                  btnReset.setSingleLine(true);
+                  LinearLayout.LayoutParams rslp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  rslp.setMargins(0, dp(7), 0, 0);
+                  btnReset.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          SharedPreferences.Editor ed = prefs.edit()
+                                  .putInt(KEY_ALPHA, 80)
+                                  .putInt(KEY_SCALE, 100)
+                                  .putInt(KEY_DPAD_X, 12)
+                                  .putInt(KEY_DPAD_Y, 14)
+                                  .putInt(KEY_ACT_X, 12)
+                                  .putInt(KEY_ACT_Y, 14);
+                          for (String s : SLOT_IDS) {
+                              ed.remove("kc_" + s).remove("kl_" + s);
+                          }
+                          ed.apply();
+                          sbAlpha.setProgress(55);
+                          sbScale.setProgress(40);
+                          sbDpadX.setProgress(12);
+                          sbDpadY.setProgress(14);
+                          sbActX.setProgress(12);
+                          sbActY.setProgress(14);
+                          rebuildPads();
+                          applyPrefs();
+                      }
+                  });
+                  box.addView(btnReset, rslp);
+
+                  scroll.addView(box);
+                  card.addView(scroll, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                  return card;
+              }
+
+              private TextView makeValueText() {
+                  TextView v = new TextView(activity);
+                  v.setTextColor(Color.parseColor(C_ACCENT));
+                  v.setTextSize(11);
+                  v.setTypeface(null, Typeface.BOLD);
+                  return v;
+              }
+
+              private SeekBar addSliderRow(LinearLayout parent, String label, final TextView valView,
+                                           int max, int val, final String prefKey,
+                                           final int offset, final String unit) {
+                  LinearLayout lblRow = new LinearLayout(activity);
+                  lblRow.setOrientation(LinearLayout.HORIZONTAL);
+                  lblRow.setPadding(0, dp(4), 0, 0);
+
+                  TextView tv = new TextView(activity);
+                  tv.setText(label);
+                  tv.setTextColor(Color.parseColor("#CBD5E1"));
+                  tv.setTextSize(11);
+                  lblRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  int clamped = Math.min(max, Math.max(0, val));
+                  valView.setText((clamped + offset) + unit);
+                  lblRow.addView(valView);
+                  parent.addView(lblRow);
+
+                  SeekBar sb = new SeekBar(activity);
+                  sb.setMax(max);
+                  sb.setProgress(clamped);
+                  styleSeekBar(sb);
+                  sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                          valView.setText((progress + offset) + unit);
+                          if (fromUser) {
+                              prefs.edit().putInt(prefKey, progress + offset).apply();
+                              applyPrefs();
+                          }
+                      }
+                      @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                      @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+                  });
+                  parent.addView(sb);
+                  return sb;
+              }
+
+              private void styleSeekBar(SeekBar sb) {
+                  int accent = Color.parseColor(C_ACCENT);
+                  int track = Color.parseColor("#334155");
+                  if (Build.VERSION.SDK_INT >= 21) {
+                      sb.setProgressTintList(ColorStateList.valueOf(accent));
+                      sb.setThumbTintList(ColorStateList.valueOf(Color.parseColor("#E0F2FE")));
+                      sb.setProgressBackgroundTintList(ColorStateList.valueOf(track));
+                  } else {
+                      if (sb.getProgressDrawable() != null) {
+                          sb.getProgressDrawable().setColorFilter(accent, PorterDuff.Mode.SRC_IN);
+                      }
+                      if (sb.getThumb() != null) {
+                          sb.getThumb().setColorFilter(Color.parseColor("#E0F2FE"), PorterDuff.Mode.SRC_IN);
+                      }
+                  }
+              }
+
+              // === CUSTOM DARK DIALOG: PILIH SLOT TOMBOL ===
+              private void showKeymapMenu() {
+                  final Dialog dlg = makeDarkDialog();
+                  LinearLayout card = makeDialogCard("Custom Tombol (Keymap)", "Pilih tombol yang ingin diubah fungsinya", dlg);
+
+                  ScrollView scroll = new ScrollView(activity);
+                  LinearLayout list = new LinearLayout(activity);
+                  list.setOrientation(LinearLayout.VERTICAL);
+
+                  for (int i = 0; i < SLOT_IDS.length; i++) {
+                      final int idx = i;
+                      LinearLayout row = new LinearLayout(activity);
+                      row.setOrientation(LinearLayout.HORIZONTAL);
+                      row.setGravity(Gravity.CENTER_VERTICAL);
+                      row.setPadding(dp(12), dp(9), dp(12), dp(9));
+                      row.setBackground(roundBg(C_CARD, C_BORDER, 10, 1));
+
+                      TextView name = new TextView(activity);
+                      name.setText(SLOT_NAMES[i]);
+                      name.setTextColor(Color.parseColor(C_TEXT));
+                      name.setTextSize(13);
+                      name.setTypeface(null, Typeface.BOLD);
+                      row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                      TextView badge = makePill(getSlotLabel(i), C_ACCENT_BG, C_TEXT, C_ACCENT, 11);
+                      badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+                      row.addView(badge);
+
+                      row.setOnClickListener(new View.OnClickListener() {
+                          @Override public void onClick(View v) {
+                              dlg.dismiss();
+                              showKeyPicker(idx);
+                          }
+                      });
+
+                      LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                              ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                      rlp.setMargins(0, 0, 0, dp(6));
+                      list.addView(row, rlp);
+                  }
+
+                  scroll.addView(list);
+                  card.addView(scroll, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+
+                  TextView btnClose = makePill("Tutup", C_CHIP, C_TEXT, C_BORDER, 12);
+                  btnClose.setPadding(dp(16), dp(9), dp(16), dp(9));
+                  LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  clp.setMargins(0, dp(10), 0, 0);
+                  btnClose.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { dlg.dismiss(); }
+                  });
+                  card.addView(btnClose, clp);
+
+                  dlg.setContentView(card);
+                  dlg.show();
+                  if (dlg.getWindow() != null) {
+                      dlg.getWindow().setLayout(dp(380), ViewGroup.LayoutParams.WRAP_CONTENT);
+                  }
+              }
+
+              // === CUSTOM DARK DIALOG: GRID PILIH TOMBOL KEYBOARD ===
+              private void showKeyPicker(final int slotIndex) {
+                  final Dialog dlg = makeDarkDialog();
+                  LinearLayout card = makeDialogCard(
+                          "Ganti: " + SLOT_NAMES[slotIndex],
+                          "Saat ini terpasang ke [" + getSlotLabel(slotIndex) + "]",
+                          dlg
+                  );
+
+                  ScrollView scroll = new ScrollView(activity);
+                  LinearLayout grid = new LinearLayout(activity);
+                  grid.setOrientation(LinearLayout.VERTICAL);
+
+                  int cols = 6;
+                  int currentCode = getSlotCode(slotIndex);
+                  LinearLayout row = null;
+                  for (int i = 0; i < KEY_LABELS.length; i++) {
+                      if (i % cols == 0) {
+                          row = new LinearLayout(activity);
+                          row.setOrientation(LinearLayout.HORIZONTAL);
+                          LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                                  ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                          rlp.setMargins(0, 0, 0, dp(6));
+                          grid.addView(row, rlp);
+                      }
+
+                      final int keyIdx = i;
+                      boolean selected = KEY_CODES[i] == currentCode;
+                      TextView keyBtn = makePill(
+                              KEY_LABELS[i],
+                              selected ? C_ACCENT_BG : C_CARD,
+                              selected ? C_TEXT : "#E2E8F0",
+                              selected ? C_ACCENT : C_BORDER,
+                              10
+                      );
+                      keyBtn.setSingleLine(true);
+                      keyBtn.setPadding(dp(2), dp(9), dp(2), dp(9));
+                      keyBtn.setOnClickListener(new View.OnClickListener() {
+                          @Override public void onClick(View v) {
+                              String slot = SLOT_IDS[slotIndex];
+                              prefs.edit()
+                                      .putInt("kc_" + slot, KEY_CODES[keyIdx])
+                                      .putString("kl_" + slot, KEY_LABELS[keyIdx])
+                                      .apply();
+                              rebuildPads();
+                              applyPrefs();
+                              dlg.dismiss();
+                          }
+                      });
+
+                      LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                      klp.setMargins(dp(2), 0, dp(2), 0);
+                      row.addView(keyBtn, klp);
+                  }
+
+                  int rem = KEY_LABELS.length % cols;
+                  if (rem != 0 && row != null) {
+                      for (int j = rem; j < cols; j++) {
+                          View empty = new View(activity);
+                          LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, 1, 1f);
+                          elp.setMargins(dp(2), 0, dp(2), 0);
+                          row.addView(empty, elp);
+                      }
+                  }
+
+                  scroll.addView(grid);
+                  card.addView(scroll, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+
+                  TextView btnBack = makePill("Kembali", C_CHIP, C_TEXT, C_BORDER, 12);
+                  btnBack.setPadding(dp(16), dp(9), dp(16), dp(9));
+                  LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  blp.setMargins(0, dp(10), 0, 0);
+                  btnBack.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) {
+                          dlg.dismiss();
+                          showKeymapMenu();
+                      }
+                  });
+                  card.addView(btnBack, blp);
+
+                  dlg.setContentView(card);
+                  dlg.show();
+                  if (dlg.getWindow() != null) {
+                      dlg.getWindow().setLayout(dp(420), ViewGroup.LayoutParams.WRAP_CONTENT);
+                  }
+              }
+
+              private Dialog makeDarkDialog() {
+                  Dialog dlg = new Dialog(activity);
+                  dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                  if (dlg.getWindow() != null) {
+                      dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                  }
+                  return dlg;
+              }
+
+              private LinearLayout makeDialogCard(String titleText, String subText, final Dialog dlg) {
+                  LinearLayout card = new LinearLayout(activity);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setPadding(dp(16), dp(14), dp(16), dp(14));
+                  card.setBackground(roundBg("#0B1120FA", "#38BDF888", 16, 1));
+
+                  LinearLayout head = new LinearLayout(activity);
+                  head.setOrientation(LinearLayout.HORIZONTAL);
+                  head.setGravity(Gravity.CENTER_VERTICAL);
+
+                  LinearLayout titles = new LinearLayout(activity);
+                  titles.setOrientation(LinearLayout.VERTICAL);
+
+                  TextView t = new TextView(activity);
+                  t.setText(titleText);
+                  t.setTextColor(Color.parseColor(C_TEXT));
+                  t.setTextSize(15);
+                  t.setTypeface(null, Typeface.BOLD);
+                  titles.addView(t);
+
+                  TextView s = new TextView(activity);
+                  s.setText(subText);
+                  s.setTextColor(Color.parseColor(C_MUTED));
+                  s.setTextSize(11);
+                  s.setPadding(0, dp(2), 0, 0);
+                  titles.addView(s);
+
+                  head.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  TextView xBtn = makePill("X", C_CHIP, C_MUTED, C_BORDER, 11);
+                  xBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+                  xBtn.setOnClickListener(new View.OnClickListener() {
+                      @Override public void onClick(View v) { dlg.dismiss(); }
+                  });
+                  head.addView(xBtn);
+
+                  card.addView(head);
+
+                  View div = new View(activity);
+                  div.setBackgroundColor(Color.parseColor("#1E293B"));
+                  LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+                  dlp.setMargins(0, dp(10), 0, dp(10));
+                  card.addView(div, dlp);
+
+                  return card;
+              }
+
+              private int getSlotCode(int idx) {
+                  return prefs.getInt("kc_" + SLOT_IDS[idx], SLOT_DEF_CODE[idx]);
+              }
+
+              private String getSlotLabel(int idx) {
+                  return prefs.getString("kl_" + SLOT_IDS[idx], SLOT_DEF_LABEL[idx]);
+              }
+
+              private void rebuildPads() {
+                  if (dpadPanel != null) root.removeView(dpadPanel);
+                  if (actionPanel != null) root.removeView(actionPanel);
+                  dpadPanel = buildDpad();
+                  root.addView(dpadPanel, new FrameLayout.LayoutParams(
+                          dp(156), dp(156), Gravity.BOTTOM | Gravity.START));
+                  actionPanel = buildActionPad();
+                  root.addView(actionPanel, new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                          Gravity.BOTTOM | Gravity.END));
+              }
+
+              private View buildDpad() {
+                  LinearLayout wrap = new LinearLayout(activity);
+                  wrap.setOrientation(LinearLayout.VERTICAL);
+                  wrap.setGravity(Gravity.CENTER);
+                  wrap.setPadding(dp(6), dp(6), dp(6), dp(6));
+                  wrap.setBackground(roundBg("#0B112088", "#334155AA", 16, 1));
+
+                  int sz = dp(44);
+                  int g = dp(4);
+
+                  LinearLayout r1 = new LinearLayout(activity);
+                  r1.setOrientation(LinearLayout.HORIZONTAL);
+                  r1.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sz));
+                  r1.addView(makeGap(sz));
+                  r1.addView(makeGap(g));
+                  r1.addView(makeFixedKeyButton(getSlotLabel(0), getSlotCode(0), sz, sz, 13));
+                  r1.addView(makeGap(g));
+                  r1.addView(makeGap(sz));
+                  wrap.addView(r1);
+
+                  wrap.addView(makeGap(g));
+
+                  LinearLayout r2 = new LinearLayout(activity);
+                  r2.setOrientation(LinearLayout.HORIZONTAL);
+                  r2.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sz));
+                  r2.addView(makeFixedKeyButton(getSlotLabel(2), getSlotCode(2), sz, sz, 13));
+                  r2.addView(makeGap(g));
+                  r2.addView(makeFixedKeyButton(getSlotLabel(4), getSlotCode(4), sz, sz, 11));
+                  r2.addView(makeGap(g));
+                  r2.addView(makeFixedKeyButton(getSlotLabel(3), getSlotCode(3), sz, sz, 13));
+                  wrap.addView(r2);
+
+                  wrap.addView(makeGap(g));
+
+                  LinearLayout r3 = new LinearLayout(activity);
+                  r3.setOrientation(LinearLayout.HORIZONTAL);
+                  r3.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sz));
+                  r3.addView(makeGap(sz));
+                  r3.addView(makeGap(g));
+                  r3.addView(makeFixedKeyButton(getSlotLabel(1), getSlotCode(1), sz, sz, 13));
+                  r3.addView(makeGap(g));
+                  r3.addView(makeGap(sz));
+                  wrap.addView(r3);
+
+                  return wrap;
+              }
+
+              private View buildActionPad() {
+                  LinearLayout wrap = new LinearLayout(activity);
+                  wrap.setOrientation(LinearLayout.VERTICAL);
+                  wrap.setPadding(dp(6), dp(6), dp(6), dp(6));
+                  wrap.setBackground(roundBg("#0B112088", "#334155AA", 16, 1));
+
+                  LinearLayout row1 = new LinearLayout(activity);
+                  row1.setOrientation(LinearLayout.HORIZONTAL);
+                  row1.addView(makeFixedKeyButton(getSlotLabel(5), getSlotCode(5), dp(56), dp(40), 11));
+                  row1.addView(makeGap(dp(6)));
+                  row1.addView(makeFixedKeyButton(getSlotLabel(6), getSlotCode(6), dp(56), dp(40), 11));
+                  wrap.addView(row1);
+
+                  LinearLayout row2 = new LinearLayout(activity);
+                  row2.setOrientation(LinearLayout.HORIZONTAL);
+                  LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  r2lp.setMargins(0, dp(6), 0, 0);
+                  row2.addView(makeFixedKeyButton(getSlotLabel(7), getSlotCode(7), dp(56), dp(40), 11));
+                  row2.addView(makeGap(dp(6)));
+                  row2.addView(makeFixedKeyButton(getSlotLabel(8), getSlotCode(8), dp(56), dp(40), 11));
+                  wrap.addView(row2, r2lp);
+                  return wrap;
+              }
+
+              private View makeFixedKeyButton(String label, final int keyCode, int w, int h, int sp) {
+                  final TextView tv = new TextView(activity);
+                  tv.setText(label);
+                  tv.setTextColor(Color.parseColor(C_TEXT));
+                  tv.setTextSize(sp);
+                  tv.setSingleLine(true);
+                  tv.setTypeface(null, Typeface.BOLD);
+                  tv.setGravity(Gravity.CENTER);
+                  tv.setLayoutParams(new LinearLayout.LayoutParams(w, h));
+                  tv.setBackground(roundBg("#1E293BD8", "#64748BCC", 10, 1));
+
+                  tv.setOnTouchListener(new View.OnTouchListener() {
+                      @Override
+                      public boolean onTouch(View v, MotionEvent event) {
+                          int action = event.getAction();
+                          if (action == MotionEvent.ACTION_DOWN) {
+                              tv.setBackground(roundBg("#0284C7EE", "#7DD3FC", 10, 1));
+                              sendKey(keyCode, KeyEvent.ACTION_DOWN, 0);
+                              return true;
+                          } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                              tv.setBackground(roundBg("#1E293BD8", "#64748BCC", 10, 1));
+                              sendKey(keyCode, KeyEvent.ACTION_UP, 0);
+                              return true;
+                          }
+                          return false;
+                      }
+                  });
+                  return tv;
+              }
+
+              private View makeShiftComboButton(String label, final int keyCode, int w, int h, int sp) {
+                  final TextView tv = new TextView(activity);
+                  tv.setText(label);
+                  tv.setTextColor(Color.parseColor(C_TEXT));
+                  tv.setTextSize(sp);
+                  tv.setSingleLine(true);
+                  tv.setTypeface(null, Typeface.BOLD);
+                  tv.setGravity(Gravity.CENTER);
+                  tv.setLayoutParams(new LinearLayout.LayoutParams(w, h));
+                  tv.setBackground(roundBg("#1E293BD8", "#64748BCC", 8, 1));
+
+                  tv.setOnTouchListener(new View.OnTouchListener() {
+                      @Override
+                      public boolean onTouch(View v, MotionEvent event) {
+                          int action = event.getAction();
+                          if (action == MotionEvent.ACTION_DOWN) {
+                              tv.setBackground(roundBg("#0284C7EE", "#7DD3FC", 8, 1));
+                              sendShiftCombo(keyCode);
+                              return true;
+                          } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                              tv.setBackground(roundBg("#1E293BD8", "#64748BCC", 8, 1));
+                              return true;
+                          }
+                          return false;
+                      }
+                  });
+                  return tv;
+              }
+
+              private void sendShiftCombo(final int keyCode) {
+                  try {
+                      int shiftMeta = KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+                      long t = SystemClock.uptimeMillis();
+                      activity.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0, shiftMeta));
+                      activity.dispatchKeyEvent(new KeyEvent(t, t + 10, KeyEvent.ACTION_DOWN, keyCode, 0, shiftMeta));
+                      activity.dispatchKeyEvent(new KeyEvent(t, t + 25, KeyEvent.ACTION_UP, keyCode, 0, shiftMeta));
+                      activity.dispatchKeyEvent(new KeyEvent(t, t + 35, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0));
+                  } catch (Throwable ignored) {}
+              }
+
+              private void sendKey(final int keyCode, final int action, final int metaState) {
+                  try {
+                      long now = SystemClock.uptimeMillis();
+                      KeyEvent ev = new KeyEvent(now, now, action, keyCode, 0, metaState);
+                      activity.dispatchKeyEvent(ev);
+                  } catch (Throwable ignored) {}
+              }
+
+              private void toggleMenu() {
+                  boolean open = menuContainer.getVisibility() != View.VISIBLE;
+                  menuContainer.setVisibility(open ? View.VISIBLE : View.GONE);
+                  btnRyu.setText(open ? "X RYU" : "RYU");
+                  btnRyu.setBackground(roundBg(open ? "#0C4A6EF2" : C_BG_DARK, C_ACCENT, 8, 1));
+              }
+
+              private void toggleKeyboard() {
+                  try {
+                      InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                      if (imm != null) imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+                  } catch (Throwable ignored) {}
+              }
+
+              private void applyPrefs() {
+                  boolean dpad = prefs.getBoolean(KEY_DPAD, true);
+                  boolean act = prefs.getBoolean(KEY_ACTIONS, true);
+                  boolean dbg = prefs.getBoolean(KEY_DEBUG, false);
+                  float alpha = prefs.getInt(KEY_ALPHA, 80) / 100f;
+                  final float scale = prefs.getInt(KEY_SCALE, 100) / 100f;
+
+                  dpadPanel.setVisibility(dpad ? View.VISIBLE : View.GONE);
+                  actionPanel.setVisibility(act ? View.VISIBLE : View.GONE);
+                  debugBar.setVisibility(dbg ? View.VISIBLE : View.GONE);
+
+                  dpadPanel.setAlpha(alpha);
+                  actionPanel.setAlpha(alpha);
+
+                  FrameLayout.LayoutParams dlp = (FrameLayout.LayoutParams) dpadPanel.getLayoutParams();
+                  dlp.setMargins(dp(prefs.getInt(KEY_DPAD_X, 12)), 0, 0, dp(prefs.getInt(KEY_DPAD_Y, 14)));
+                  dpadPanel.setLayoutParams(dlp);
+
+                  FrameLayout.LayoutParams alp = (FrameLayout.LayoutParams) actionPanel.getLayoutParams();
+                  alp.setMargins(0, 0, dp(prefs.getInt(KEY_ACT_X, 12)), dp(prefs.getInt(KEY_ACT_Y, 14)));
+                  actionPanel.setLayoutParams(alp);
+
+                  dpadPanel.post(new Runnable() {
+                      @Override public void run() {
+                          dpadPanel.setPivotX(0f);
+                          dpadPanel.setPivotY(dpadPanel.getHeight());
+                          dpadPanel.setScaleX(scale);
+                          dpadPanel.setScaleY(scale);
+                      }
+                  });
+                  actionPanel.post(new Runnable() {
+                      @Override public void run() {
+                          actionPanel.setPivotX(actionPanel.getWidth());
+                          actionPanel.setPivotY(actionPanel.getHeight());
+                          actionPanel.setScaleX(scale);
+                          actionPanel.setScaleY(scale);
+                      }
+                  });
+
+                  styleToggle(btnToggleDpad, "D-Pad", dpad);
+                  styleToggle(btnToggleAct, "Aksi", act);
+                  styleToggle(btnToggleDebug, "Debug", dbg);
+              }
+
+              private void styleToggle(TextView tv, String name, boolean on) {
+                  tv.setText(name + (on ? " ON" : " OFF"));
+                  tv.setTextColor(Color.parseColor(on ? C_GREEN : C_RED));
+                  tv.setBackground(roundBg(on ? C_GREEN_BG : C_RED_BG, on ? "#22C55E" : "#EF4444", 8, 1));
+              }
+
+              private LinearLayout.LayoutParams weightedParam(int leftDp, int rightDp) {
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                  lp.setMargins(dp(leftDp), 0, dp(rightDp), 0);
+                  return lp;
+              }
+
+              private TextView makePill(String text, String bgHex, String textHex, String strokeHex, int sp) {
+                  TextView tv = new TextView(activity);
+                  tv.setText(text);
+                  tv.setTextColor(Color.parseColor(textHex));
+                  tv.setTextSize(sp);
+                  tv.setTypeface(null, Typeface.BOLD);
+                  tv.setGravity(Gravity.CENTER);
+                  tv.setPadding(dp(8), dp(6), dp(8), dp(6));
+                  tv.setBackground(roundBg(bgHex, strokeHex, 8, 1));
+                  return tv;
+              }
+
+              private View makeGap(int sizePx) {
+                  View v = new View(activity);
+                  v.setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+                  return v;
+              }
+
+              private GradientDrawable roundBg(String fillHex, String strokeHex, int radiusDp, int strokeDp) {
+                  GradientDrawable gd = new GradientDrawable();
+                  gd.setColor(Color.parseColor(fillHex));
+                  gd.setCornerRadius(dp(radiusDp));
+                  gd.setStroke(dp(strokeDp), Color.parseColor(strokeHex));
+                  return gd;
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * activity.getResources().getDisplayMetrics().density);
+              }
+          }
+          JAVA_EOF
+
+            python3 - "$ACT" <<'PY'
+          import sys, re
+          path = sys.argv[1]
+          src = open(path, "r", encoding="utf-8").read()
+          if "RyuOverlay.attach(this);" not in src:
+              m = re.search(r"super\.onCreate\([^)]*\);", src)
+              if m:
+                  src = src[:m.end()] + "\n        RyuOverlay.attach(this);" + src[m.end():]
+                  open(path, "w", encoding="utf-8").write(src)
+                  print("Injected RyuOverlay.attach(this) into", path)
+              else:
+                  print("WARNING: super.onCreate tidak ditemukan di", path)
+          PY
+          done
+
+      - name: Tambal bootstrap & tanam auto-translator (tanpa inject ryu_tools)
+        env:
+          SDK: ${{ steps.renpy.outputs.install_dir }}
+          LOG_NAME: ${{ steps.cfg.outputs.log_name }}
+          VER_TAG: ${{ matrix.ver }}
+        run: |
+          FOUND=""
+          if [ -n "$SDK" ] && [ -f "$SDK/renpy/bootstrap.py" ]; then
+            FOUND="$SDK/renpy/bootstrap.py"
+          else
+            FOUND=$(find / -path "*/renpy/bootstrap.py" -type f 2>/dev/null | head -n 1)
+          fi
+          [ -n "$FOUND" ] || { echo "bootstrap.py tidak ditemukan."; exit 1; }
+          export BOOTSTRAP_PATH="$FOUND"
+
+          cat > /tmp/zz_autotranslate.rpy <<'AT_EOF'
+          init -1000 python:
+              for _v in ("small", "phone", "mobile", "touch"):
+                  if _v in config.variants:
+                      config.variants.remove(_v)
+              for _v in ("pc", "large"):
+                  if _v not in config.variants:
+                      config.variants.insert(0, _v)
+
+          init 999 python:
+              config.developer = True
+              config.console = True
+
+              import json, os, re, io
+              try:
+                  import http.client as httplib
+                  from urllib.parse import urlencode, urlparse
+              except ImportError:
+                  import httplib
+                  from urllib import urlencode
+                  from urlparse import urlparse
+
+              AT_ENABLED = os.environ.get("PLUGIN_AT_ENABLED", "1") == "1"
+              AT_TARGET = os.environ.get("PLUGIN_AT_LANG", "id")
+              AT_PROVIDER = os.environ.get("PLUGIN_AT_PROVIDER", "google").lower()
+              AT_API_KEY = os.environ.get("PLUGIN_AT_API_KEY", "").strip()
+              AT_MODEL = os.environ.get("PLUGIN_AT_MODEL", "gemini-2.5-flash").strip()
+              AT_API_URL = os.environ.get("PLUGIN_AT_API_URL", "https://api.openai.com/v1/chat/completions").strip()
+
+              AT_CODE = re.compile(r"(\{\{|\[\[|\{[^}]*\}|\[[^\]]*\]|\n)")
+              AT_CACHE_FILE = os.path.join(config.gamedir, "at_cache.json")
+
+              at_cache = {}
+              if os.path.isfile(AT_CACHE_FILE):
+                  try:
+                      with io.open(AT_CACHE_FILE, "r", encoding="utf-8") as _f:
+                          at_cache = json.load(_f)
+                  except Exception:
+                      at_cache = {}
+
+              at_previous = config.say_menu_text_filter
+              _at_conns = {}
+
+              def _at_save_cache():
+                  try:
+                      with io.open(AT_CACHE_FILE, "w", encoding="utf-8") as _f:
+                          data = json.dumps(at_cache, ensure_ascii=False)
+                          if not isinstance(data, type(u"")):
+                              data = data.decode("utf-8")
+                          _f.write(data)
+                  except Exception:
+                      pass
+
+              def _at_http(method, host, path, headers, body=None, timeout=6):
+                  conn = _at_conns.get(host)
+                  for _ in range(2):
+                      try:
+                          if conn is None:
+                              conn = httplib.HTTPSConnection(host, timeout=timeout)
+                              _at_conns[host] = conn
+                          conn.request(method, path, body=body, headers=headers)
+                          resp = conn.getresponse()
+                          raw = resp.read()
+                          if resp.status == 200:
+                              return raw.decode("utf-8")
+                      except Exception:
+                          try:
+                              if conn:
+                                  conn.close()
+                          except Exception:
+                              pass
+                          conn = None
+                          _at_conns.pop(host, None)
+                  return None
+
+              def _at_google(text):
+                  q = text.encode("utf-8") if isinstance(text, type(u"")) else text
+                  query = urlencode({"client": "gtx", "sl": "auto", "tl": AT_TARGET, "dt": "t", "q": q})
+                  raw = _at_http("GET", "translate.googleapis.com", "/translate_a/single?" + query,
+                                 {"User-Agent": "Mozilla/5.0", "Connection": "keep-alive"}, timeout=4)
+                  if raw:
+                      data = json.loads(raw)
+                      return u"".join(part[0] for part in data[0] if part[0])
+                  return text
+
+              def _at_mymemory(text):
+                  q = text.encode("utf-8") if isinstance(text, type(u"")) else text
+                  query = urlencode({"q": q, "langpair": "en|" + AT_TARGET})
+                  raw = _at_http("GET", "api.mymemory.translated.net", "/get?" + query,
+                                 {"User-Agent": "Mozilla/5.0"}, timeout=5)
+                  if raw:
+                      data = json.loads(raw)
+                      res = data.get("responseData", {}).get("translatedText")
+                      if res:
+                          return res
+                  return text
+
+              def _at_prompt(text):
+                  return (u"Translate the following visual novel dialogue into language code '" +
+                          AT_TARGET + u"'. Keep placeholder tokens like @@0@@, @@1@@ unchanged. " +
+                          u"Return ONLY the translated text without quotes or explanation:\n" + text)
+
+              def _at_gemini(text):
+                  if not AT_API_KEY:
+                      return _at_google(text)
+                  model = AT_MODEL or "gemini-2.5-flash"
+                  path = "/v1beta/models/" + model + ":generateContent?key=" + AT_API_KEY
+                  payload = {"contents": [{"parts": [{"text": _at_prompt(text)}]}]}
+                  body = json.dumps(payload).encode("utf-8")
+                  raw = _at_http("POST", "generativelanguage.googleapis.com", path,
+                                 {"Content-Type": "application/json"}, body=body, timeout=10)
+                  if raw:
+                      data = json.loads(raw)
+                      return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                  return _at_google(text)
+
+              def _at_openai(text):
+                  if not AT_API_KEY:
+                      return _at_google(text)
+                  parsed = urlparse(AT_API_URL or "https://api.openai.com/v1/chat/completions")
+                  host = parsed.netloc or "api.openai.com"
+                  path = parsed.path or "/v1/chat/completions"
+                  if parsed.query:
+                      path = path + "?" + parsed.query
+                  payload = {
+                      "model": AT_MODEL or "gpt-4o-mini",
+                      "messages": [{"role": "user", "content": _at_prompt(text)}],
+                      "temperature": 0.2
+                  }
+                  body = json.dumps(payload).encode("utf-8")
+                  headers = {
+                      "Content-Type": "application/json",
+                      "Authorization": "Bearer " + AT_API_KEY
+                  }
+                  raw = _at_http("POST", host, path, headers, body=body, timeout=12)
+                  if raw:
+                      data = json.loads(raw)
+                      return data["choices"][0]["message"]["content"].strip()
+                  return _at_google(text)
+
+              def _at_request(text):
+                  if AT_PROVIDER == "mymemory":
+                      return _at_mymemory(text)
+                  elif AT_PROVIDER == "gemini":
+                      return _at_gemini(text)
+                  elif AT_PROVIDER == "openai":
+                      return _at_openai(text)
+                  return _at_google(text)
+
+              def at_filter(text):
+                  if at_previous:
+                      text = at_previous(text)
+                  if not text or not text.strip():
+                      return text
+                  if text in at_cache:
+                      return at_cache[text]
+                  try:
+                      tags = []
+                      def _mask(m):
+                          tags.append(m.group(0))
+                          return u"@@%d@@" % (len(tags) - 1)
+                      masked = AT_CODE.sub(_mask, text)
+                      translated = _at_request(masked)
+                      if translated:
+                          translated = translated.replace("{", "{{").replace("[", "[[")
+                          for i, tag in enumerate(tags):
+                              translated = translated.replace(u"@@%d@@" % i, tag)
+                              translated = translated.replace(u"@@ %d @@" % i, tag)
+                          at_cache[text] = translated
+                          _at_save_cache()
+                          return translated
+                  except Exception:
+                      pass
+                  return text
+
+              if AT_ENABLED:
+                  config.say_menu_text_filter = at_filter
+          AT_EOF
+
+          python3 - <<'PY'
+          import os, re, base64
+
+          with open("/tmp/zz_autotranslate.rpy", "rb") as f:
+              script = base64.b64encode(f.read()).decode("ascii")
+
+          found_path = os.environ["BOOTSTRAP_PATH"]
+          log_name = os.environ["LOG_NAME"]
+          ver_tag = os.environ["VER_TAG"]
+          content = open(found_path, encoding="utf-8").read()
+
+          patch = """
+          # PLUGIN-PATCH
+          import os as _os, sys as _sys, json as _json, time as _time, io as _io
+          if "ANDROID_ARGUMENT" in _os.environ or "ANDROID_PRIVATE" in _os.environ:
+              _root = "/storage/emulated/0/Download/RenpyGames"
+              _logf = _os.path.join(_root, "__LOG__")
+              def _plog(_m):
+                  try:
+                      with _io.open(_logf, "a", encoding="utf-8") as _lf:
+                          _msg = str(_m) + "\\n"
+                          if not isinstance(_msg, type(u"")):
+                              _msg = _msg.decode("utf-8", "ignore")
+                          _lf.write(_msg)
+                  except Exception:
+                      pass
+              def _ensure_perm():
+                  try:
+                      from jnius import autoclass
+                      if autoclass("android.os.Build$VERSION").SDK_INT >= 30:
+                          if not autoclass("android.os.Environment").isExternalStorageManager():
+                              Intent = autoclass("android.content.Intent")
+                              Settings = autoclass("android.provider.Settings")
+                              Uri = autoclass("android.net.Uri")
+                              act = autoclass("org.renpy.android.PythonSDLActivity").mActivity
+                              try:
+                                  i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                                  i.setData(Uri.parse("package:" + act.getPackageName()))
+                                  act.startActivity(i)
+                              except Exception:
+                                  act.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                              return False
+                  except Exception as _pe:
+                      _plog("PERM ERR: " + str(_pe))
+                  return True
+              try:
+                  if not _ensure_perm():
+                      _os.environ["PLUGIN_STATUS"] = "Aktifkan izin 'Akses semua file', lalu buka ulang lewat RyuPy Launcher."
+                  else:
+                      _tok = _os.path.join(_root, "plugin_token.txt")
+                      _ok = False
+                      if _os.path.isfile(_tok):
+                          try:
+                              with _io.open(_tok, "r", encoding="utf-8") as _tf:
+                                  _ts = float(_tf.read().strip())
+                              _os.remove(_tok)
+                              _ok = abs(_time.time() - _ts) <= 15
+                          except Exception:
+                              _ok = False
+                      if not _ok:
+                          _os.environ["PLUGIN_STATUS"] = "Akses ditolak. Buka game melalui RyuPy Launcher."
+                      else:
+                          _cfg = {"translate": True, "lang": "id", "provider": "google", "api_key": "", "api_model": "gemini-2.5-flash", "api_url": "https://api.openai.com/v1/chat/completions"}
+                          _cp = _os.path.join(_root, "plugin_config.json")
+                          if _os.path.isfile(_cp):
+                              try:
+                                  with _io.open(_cp, "r", encoding="utf-8") as _cf:
+                                      _cfg.update(_json.load(_cf))
+                              except Exception:
+                                  pass
+                          _os.environ["PLUGIN_AT_ENABLED"] = "1" if _cfg.get("translate", True) else "0"
+                          _os.environ["PLUGIN_AT_LANG"] = str(_cfg.get("lang", "id"))
+                          _os.environ["PLUGIN_AT_PROVIDER"] = str(_cfg.get("provider", "google"))
+                          _os.environ["PLUGIN_AT_API_KEY"] = str(_cfg.get("api_key", ""))
+                          _os.environ["PLUGIN_AT_MODEL"] = str(_cfg.get("api_model", "gemini-2.5-flash"))
+                          _os.environ["PLUGIN_AT_API_URL"] = str(_cfg.get("api_url", "https://api.openai.com/v1/chat/completions"))
+                          _names = sorted(_os.listdir(_root))
+                          _pick = _os.path.join(_root, "pilih.txt")
+                          if _os.path.isfile(_pick):
+                              with _io.open(_pick, "r", encoding="utf-8") as _f:
+                                  _p = _f.read().strip()
+                                  if _p:
+                                      _names.insert(0, _p)
+                          for _n in _names:
+                              _gb = _os.path.join(_root, _n)
+                              _gd = _os.path.join(_gb, "game")
+                              if _n and _os.path.isdir(_gd):
+                                  _sys.argv = [_sys.argv[0], _gb]
+                                  _plog("LAUNCH__VER__: " + _gb)
+                                  try:
+                                      import base64 as _b64
+                                      _data = _b64.b64decode("__SCRIPT__")
+                                      _dest = _os.path.join(_gd, "zz_autotranslate.rpy")
+                                      if not _os.path.isfile(_dest) or open(_dest, "rb").read() != _data:
+                                          open(_dest, "wb").write(_data)
+                                  except Exception as _te:
+                                      _plog("INJECT ERR: " + str(_te))
+                                  break
+                          else:
+                              _os.environ["PLUGIN_STATUS"] = "Game tidak ditemukan di " + _root
+              except Exception as _e:
+                  _os.environ["PLUGIN_STATUS"] = "Error: " + str(_e)
+          """.strip("\n").replace("__LOG__", log_name).replace("__VER__", ver_tag).replace("__SCRIPT__", script)
+
+          m = re.search(r"^(def\s+bootstrap\([^)]*\)[^\n]*:)", content, re.MULTILINE)
+          assert m, "Fungsi bootstrap tidak ditemukan di " + found_path
+          if "# PLUGIN-PATCH" not in content:
+              indented = "\n".join("    " + line for line in patch.split("\n"))
+              content = content[:m.end()] + "\n" + indented + content[m.end():]
+              open(found_path, "w", encoding="utf-8").write(content)
+          print("Patch OK untuk Ren'Py " + ver_tag)
+          PY
+
+      - uses: Ayowel/renpy-setup-action@v3
+        with:
+          action: android_build
+          game: proyek
+          build_type: apk
+          out_dir: ${{ github.workspace }}/hasil
+
+      - name: Tanda tangani dan periksa APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          for apk in hasil/*.apk; do
+            "$BT/zipalign" -f -p 4 "$apk" rapi.apk
+            "$BT/apksigner" sign --ks android.keystore --ks-key-alias android \
+              --ks-pass pass:android --key-pass pass:android --out "hasil/${{ steps.cfg.outputs.out_apk }}" rapi.apk
+            "$BT/apksigner" verify --verbose "hasil/${{ steps.cfg.outputs.out_apk }}"
+            sha256sum "hasil/${{ steps.cfg.outputs.out_apk }}"
+            rm -f rapi.apk "hasil/${{ steps.cfg.outputs.out_apk }}.idsig" "$apk"
+          done
+
+      - name: Unggah APK ke Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.cfg.outputs.rel_tag }}" "hasil/${{ steps.cfg.outputs.out_apk }}" \
+            --title "${{ steps.cfg.outputs.rel_title }}" \
+            --notes "RyuPy plugin ${{ matrix.ver }} (dark UI + keymap grid + custom sliders + Debug Shift combo)"
